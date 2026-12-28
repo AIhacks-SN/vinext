@@ -14,6 +14,7 @@ import {
   MIDDLEWARE_REWRITE_HEADER,
   MIDDLEWARE_SET_COOKIE_HEADER,
 } from "../server/headers.js";
+import { getRequestClientAddress, setRequestClientAddress } from "../server/client-address.js";
 import { encodeMiddlewareRequestHeaders } from "../utils/middleware-request-headers.js";
 import { validateCookieAttributeValue, validateCookieName } from "./internal/cookie-serialize.js";
 import { parseEdgeRequestCookieHeader } from "../utils/parse-cookie.js";
@@ -172,10 +173,47 @@ function initWithoutInputBody(input: Request, init: RequestInit): RequestInit {
   return { ...init, body: null };
 }
 
+type NextRequestGeo = {
+  city?: string;
+  country?: string;
+  region?: string;
+  latitude?: string;
+  longitude?: string;
+};
+
+function readCfString(cf: Record<string, unknown>, key: string): string | undefined {
+  const value = cf[key];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/**
+ * Only the Workers runtime attaches a `cf` object to inbound requests, and on
+ * Workers Cloudflare overwrites `CF-Connecting-IP`. Elsewhere every `cf-*`,
+ * `x-real-ip` and `x-vercel-ip-*` header is whatever the client sent.
+ */
+function readRuntimeCf(request: Request): Record<string, unknown> | undefined {
+  const cf: unknown = Reflect.get(request, "cf");
+  return cf !== null && typeof cf === "object" ? (cf as Record<string, unknown>) : undefined;
+}
+
+function geoFromRuntimeCf(cf: Record<string, unknown> | undefined): NextRequestGeo | undefined {
+  const country = cf ? readCfString(cf, "country") : undefined;
+  if (!cf || !country) return undefined;
+  return {
+    country,
+    city: readCfString(cf, "city"),
+    region: readCfString(cf, "region"),
+    latitude: readCfString(cf, "latitude"),
+    longitude: readCfString(cf, "longitude"),
+  };
+}
+
 export class NextRequest extends Request {
   private _nextUrl: NextURL;
   private _url: string;
   private _cookies: RequestCookies;
+  private _clientAddress: string | undefined;
+  private _runtimeCfSource: Request | undefined;
 
   constructor(input: URL | RequestInfo, init?: RequestInit) {
     // Match Next.js: reject relative URLs with the canonical error before any
@@ -244,6 +282,14 @@ export class NextRequest extends Request {
       ? url.toString()
       : this._nextUrl.toString();
     this._cookies = new RequestCookies(this.headers);
+
+    // `cf` may be a lazy accessor, so it is read only when ip/geo is accessed.
+    this._runtimeCfSource =
+      input instanceof Request ? input : init instanceof Request ? init : undefined;
+    this._clientAddress = this._runtimeCfSource
+      ? getRequestClientAddress(this._runtimeCfSource)
+      : undefined;
+    setRequestClientAddress(this, this._clientAddress);
   }
 
   get nextUrl(): NextURL {
@@ -267,43 +313,25 @@ export class NextRequest extends Request {
   }
 
   /**
-   * Client IP address. Prefers Cloudflare's trusted CF-Connecting-IP header
-   * over the spoofable X-Forwarded-For. Returns undefined if unavailable.
+   * Client IP address as asserted by the server: the connecting peer recorded
+   * by the Node production server (the rightmost `X-Forwarded-For` hop when a
+   * trusted proxy is configured), or `CF-Connecting-IP` on Cloudflare Workers.
+   * Returns undefined when the runtime does not provide one.
    */
   get ip(): string | undefined {
-    return (
-      this.headers.get("cf-connecting-ip") ??
-      this.headers.get("x-real-ip") ??
-      this.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      undefined
-    );
+    if (this._clientAddress) return this._clientAddress;
+    if (!this._runtimeCfSource || !readRuntimeCf(this._runtimeCfSource)) return undefined;
+    return this.headers.get("cf-connecting-ip") ?? undefined;
   }
 
   /**
-   * Geolocation data. Platform-dependent (e.g., Cloudflare, Vercel).
-   * Returns undefined if not available.
+   * Geolocation from the Cloudflare Workers `request.cf` object. Returns
+   * undefined on other runtimes, where location headers are client-supplied.
    */
-  get geo():
-    | { city?: string; country?: string; region?: string; latitude?: string; longitude?: string }
-    | undefined {
-    // Check Cloudflare-style headers, Vercel-style headers
-    const country =
-      this.headers.get("cf-ipcountry") ?? this.headers.get("x-vercel-ip-country") ?? undefined;
-    if (!country) return undefined;
-    return {
-      country,
-      city: this.headers.get("cf-ipcity") ?? this.headers.get("x-vercel-ip-city") ?? undefined,
-      region:
-        this.headers.get("cf-region") ??
-        this.headers.get("x-vercel-ip-country-region") ??
-        undefined,
-      latitude:
-        this.headers.get("cf-iplatitude") ?? this.headers.get("x-vercel-ip-latitude") ?? undefined,
-      longitude:
-        this.headers.get("cf-iplongitude") ??
-        this.headers.get("x-vercel-ip-longitude") ??
-        undefined,
-    };
+  get geo(): NextRequestGeo | undefined {
+    return this._runtimeCfSource
+      ? geoFromRuntimeCf(readRuntimeCf(this._runtimeCfSource))
+      : undefined;
   }
 
   /**

@@ -11851,12 +11851,16 @@ describe("NextRequest API", () => {
     expect(req.nextUrl.port).toBe("8080");
   });
 
-  it("ip reads x-forwarded-for header", async () => {
+  it("ip ignores client-supplied forwarding headers", async () => {
     const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
     const req = new NextRequest("http://localhost/", {
-      headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
+      headers: {
+        "cf-connecting-ip": "1.2.3.4",
+        "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+        "x-real-ip": "1.2.3.4",
+      },
     });
-    expect(req.ip).toBe("1.2.3.4");
+    expect(req.ip).toBeUndefined();
   });
 
   it("ip returns undefined when no header", async () => {
@@ -11865,16 +11869,50 @@ describe("NextRequest API", () => {
     expect(req.ip).toBeUndefined();
   });
 
-  it("geo reads Cloudflare headers", async () => {
+  it("ip reads the client address recorded by the server", async () => {
+    const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
+    const { setRequestClientAddress } =
+      await import("../packages/vinext/src/server/client-address.js");
+    const source = setRequestClientAddress(
+      new Request("http://localhost/", { headers: { "cf-connecting-ip": "1.2.3.4" } }),
+      "10.0.0.2",
+    );
+    const req = new NextRequest(source);
+    expect(req.ip).toBe("10.0.0.2");
+    expect(new NextRequest("http://localhost/rebased", source).ip).toBe("10.0.0.2");
+    expect(new NextRequest(req).ip).toBe("10.0.0.2");
+  });
+
+  it("ip and geo read the Workers cf object and CF-Connecting-IP together", async () => {
+    const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
+    const source = new Request("http://localhost/", {
+      headers: { "cf-connecting-ip": "1.2.3.4", "cf-ipcountry": "XX" },
+    });
+    Object.defineProperty(source, "cf", {
+      value: { country: "US", city: "San Francisco", region: "California" },
+      enumerable: true,
+    });
+    const req = new NextRequest(source);
+    expect(req.ip).toBe("1.2.3.4");
+    expect(req.geo).toEqual({
+      country: "US",
+      city: "San Francisco",
+      region: "California",
+      latitude: undefined,
+      longitude: undefined,
+    });
+  });
+
+  it("geo ignores location headers without a Workers cf object", async () => {
     const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
     const req = new NextRequest("http://localhost/", {
       headers: {
         "cf-ipcountry": "US",
         "cf-ipcity": "San Francisco",
+        "x-vercel-ip-country": "US",
       },
     });
-    expect(req.geo?.country).toBe("US");
-    expect(req.geo?.city).toBe("San Francisco");
+    expect(req.geo).toBeUndefined();
   });
 
   it("geo returns undefined when no geo headers", async () => {
@@ -26126,40 +26164,6 @@ describe("Pages Router _next/data client navigation", () => {
 });
 
 describe("next/server enhancements", () => {
-  it("NextRequest.ip extracts from x-forwarded-for header", async () => {
-    const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
-    const req = new NextRequest("https://example.com", {
-      headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
-    });
-    expect(req.ip).toBe("1.2.3.4");
-  });
-
-  it("NextRequest.ip returns undefined without forwarded header", async () => {
-    const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
-    const req = new NextRequest("https://example.com");
-    expect(req.ip).toBeUndefined();
-  });
-
-  it("NextRequest.geo extracts from Cloudflare/Vercel headers", async () => {
-    const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
-    const req = new NextRequest("https://example.com", {
-      headers: {
-        "cf-ipcountry": "US",
-        "cf-ipcity": "San Francisco",
-      },
-    });
-    const geo = req.geo;
-    expect(geo).toBeDefined();
-    expect(geo!.country).toBe("US");
-    expect(geo!.city).toBe("San Francisco");
-  });
-
-  it("NextRequest.geo returns undefined without geo headers", async () => {
-    const { NextRequest } = await import("../packages/vinext/src/shims/server.js");
-    const req = new NextRequest("https://example.com");
-    expect(req.geo).toBeUndefined();
-  });
-
   it("ResponseCookies.getAll returns all set cookies", async () => {
     const { ResponseCookies } = await import("../packages/vinext/src/shims/server.js");
     const headers = new Headers();

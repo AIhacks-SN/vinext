@@ -31,6 +31,7 @@ import {
 } from "../config/config-matchers.js";
 import { buildMiddlewarePrefetchSkipResponse } from "./pages-data-route.js";
 import { cloneRequestWithUrl, normalizeTrailingSlash } from "./request-pipeline.js";
+import { copyRequestClientAddress } from "./client-address.js";
 import { applyConfigHeadersToHeaderRecord } from "./config-headers.js";
 import type { HeaderRecord } from "./request-pipeline.js";
 import { finalizeMissingStaticAssetResponse, mergeHeaders } from "./worker-utils.js";
@@ -296,7 +297,7 @@ export function wrapMiddlewareWithBasePath(
   return (request, ctx, opts) => {
     const mwUrl = new URL(request.url);
     mwUrl.pathname = addBasePathToPathname(mwUrl.pathname, basePath);
-    return runMiddleware(new Request(mwUrl, request), ctx, opts);
+    return runMiddleware(copyRequestClientAddress(new Request(mwUrl, request), request), ctx, opts);
   };
 }
 

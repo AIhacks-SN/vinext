@@ -88,9 +88,11 @@ import { installSocketErrorBackstop } from "./socket-error-backstop.js";
 import {
   trustProxy,
   trustedHosts,
+  resolveClientAddress,
   resolveRequestProtocol,
   resolveRequestHost as resolveHost,
 } from "./proxy-trust.js";
+import { copyRequestClientAddress, setRequestClientAddress } from "./client-address.js";
 import {
   negotiateEncoding,
   parseAcceptedEncodings,
@@ -1167,8 +1169,7 @@ function nodeToWebRequest(
     init.duplex = "half"; // Required for streaming request bodies
   }
 
-  const request = new Request(url, init);
-  return request;
+  return setRequestClientAddress(new Request(url, init), resolveClientAddress(req));
 }
 
 /**
@@ -2285,9 +2286,13 @@ async function startPagesRouterServer(options: PagesRouterServerOptions) {
         // @ts-expect-error — duplex needed for streaming request bodies
         duplex: hasBody ? "half" : undefined,
       });
+      setRequestClientAddress(webRequest, resolveClientAddress(req));
       const middlewareRequest =
         isDataReq && skipProxyUrlNormalize
-          ? new Request(new URL(originalRenderUrl, webRequest.url), webRequest)
+          ? copyRequestClientAddress(
+              new Request(new URL(originalRenderUrl, webRequest.url), webRequest),
+              webRequest,
+            )
           : undefined;
 
       // ── Delegate steps 3–11 to the shared Pages Router pipeline ──

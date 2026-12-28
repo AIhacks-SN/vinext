@@ -10,6 +10,7 @@ import {
 } from "vinext/shims/request-context";
 import { NextFetchEvent, NextRequest } from "vinext/shims/server";
 import { normalizePath } from "./normalize-path.js";
+import { copyRequestClientAddress } from "./client-address.js";
 import {
   MIDDLEWARE_HEADER_PREFIX,
   MIDDLEWARE_NEXT_HEADER,
@@ -281,7 +282,9 @@ function createNextRequest(
   // Middleware gets an isolated body branch; downstream routing keeps owning
   // the original request body.
   let mwRequest =
-    !requestBodyAlreadyIsolated && request.body && !request.bodyUsed ? request.clone() : request;
+    !requestBodyAlreadyIsolated && request.body && !request.bodyUsed
+      ? copyRequestClientAddress(request.clone(), request)
+      : request;
   // NextURL._stripBasePath only recognises basePath when the request URL's
   // pathname actually starts with the configured prefix. Dev requests may
   // arrive after Vite has stripped that prefix, so restore it for requests
@@ -297,7 +300,7 @@ function createNextRequest(
   if (mwPathname !== url.pathname) {
     const mwUrl = new URL(url);
     mwUrl.pathname = mwPathname;
-    mwRequest = new Request(mwUrl, mwRequest);
+    mwRequest = copyRequestClientAddress(new Request(mwUrl, mwRequest), mwRequest);
   }
 
   const hasNextConfig = basePath || i18nConfig || trailingSlash;

@@ -267,24 +267,39 @@ describe("app route handler runtime helpers", () => {
 
   it("tracks request.ip and request.geo access", () => {
     const accesses: string[] = [];
+    const request = new Request("https://example.com/demo", {
+      headers: {
+        "cf-connecting-ip": "203.0.113.10",
+        "cf-ipcountry": "XX",
+      },
+    });
+    Object.defineProperty(request, "cf", { value: { country: "AU" }, enumerable: true });
+    const tracked = createTrackedAppRouteRequest(request, {
+      onDynamicAccess(access) {
+        accesses.push(access);
+      },
+    });
+
+    expect(tracked.request.ip).toBe("203.0.113.10");
+    expect(tracked.request.geo).toMatchObject({ country: "AU" });
+    expect(tracked.didAccessDynamicRequest()).toBe(true);
+    expect(accesses).toEqual(["request.ip", "request.geo"]);
+  });
+
+  it("does not trust identity headers on requests without Workers cf metadata", () => {
     const tracked = createTrackedAppRouteRequest(
       new Request("https://example.com/demo", {
         headers: {
           "cf-connecting-ip": "203.0.113.10",
           "cf-ipcountry": "AU",
+          "x-forwarded-for": "203.0.113.10",
+          "x-vercel-ip-country": "AU",
         },
       }),
-      {
-        onDynamicAccess(access) {
-          accesses.push(access);
-        },
-      },
     );
 
-    expect(tracked.request.ip).toBe("203.0.113.10");
-    expect(tracked.request.geo).toEqual({ country: "AU" });
-    expect(tracked.didAccessDynamicRequest()).toBe(true);
-    expect(accesses).toEqual(["request.ip", "request.geo"]);
+    expect(tracked.request.ip).toBeUndefined();
+    expect(tracked.request.geo).toBeUndefined();
   });
 
   it("treats request.cf as dynamic request state", () => {
