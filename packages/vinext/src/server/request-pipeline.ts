@@ -9,6 +9,7 @@ import {
 } from "./http-error-responses.js";
 import { isOpenRedirectShaped } from "./open-redirect.js";
 import { createStaticFileSignal, type StaticFileSignalContext } from "./static-file-signal.js";
+import { copyRequestClientAddress } from "./client-address.js";
 
 export { isOpenRedirectShaped } from "./open-redirect.js";
 export { createStaticFileSignal };
@@ -519,12 +520,14 @@ function getRequestCf(request: Request): unknown {
 }
 
 /**
- * Re-attach the Workers-specific `cf` metadata from `source` onto a rebuilt
- * Request. `new Request()` never copies it, and middleware/authorization code
- * can key off `request.cf` (geo checks, bot scores), so every reconstruction
- * must restore it explicitly.
+ * Re-attach the Workers-specific `cf` metadata and the server-asserted client
+ * address from `source` onto a rebuilt Request. `new Request()` never copies
+ * either, and middleware/authorization code can key off `request.cf` (geo
+ * checks, bot scores) or `NextRequest.ip`, so every reconstruction must
+ * restore them explicitly.
  */
 export function attachRequestCfMetadata(target: Request, source: Request): Request {
+  copyRequestClientAddress(target, source);
   const ownDescriptor = Object.getOwnPropertyDescriptor(source, "cf");
   if (ownDescriptor) {
     Object.defineProperty(target, "cf", ownDescriptor);

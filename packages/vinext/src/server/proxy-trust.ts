@@ -88,6 +88,26 @@ export function resolveRequestHost(source: IncomingMessage | Headers, fallback: 
   return hostHeader || fallback;
 }
 
+/**
+ * Resolve the client address for `NextRequest.ip`.
+ *
+ * Without a trusted proxy this is the socket peer. Behind a trusted proxy it
+ * is the rightmost `X-Forwarded-For` entry: the address the proxy itself
+ * appended for its peer. Leftmost entries, `X-Real-IP` and `CF-Connecting-IP`
+ * are client-supplied unless something upstream strips them, so they are
+ * never consulted.
+ */
+export function resolveClientAddress(req: IncomingMessage): string | undefined {
+  if (trustProxy) {
+    const raw = req.headers["x-forwarded-for"];
+    const forwardedFor = Array.isArray(raw) ? raw.join(",") : raw;
+    const hops = forwardedFor?.split(",");
+    const lastHop = hops?.[hops.length - 1]?.trim();
+    if (lastHop) return lastHop;
+  }
+  return req.socket?.remoteAddress || undefined;
+}
+
 function readForwardedProto(source: IncomingMessage | Headers): string | undefined {
   if (isWebHeaders(source)) return source.get("x-forwarded-proto") ?? undefined;
   return firstHeaderValue(source.headers["x-forwarded-proto"]);
